@@ -50,7 +50,7 @@ export default function EdibleLogoPrintsPage() {
       ]}
       faqs={[
         ['How long does an order take?', `Orders are printed within ${formatProductionWindow()}. ${shippingTimesSentence()}`],
-        ['Can I pick up instead of shipping?', 'Yes. Pickup is free in London, Ontario. We confirm the exact address and time by email.'],
+        ['Can I pick up instead of shipping?', 'Yes. Pickup is free in London, Ontario. We confirm the exact address and time by email or text message.'],
         ['Can you cut the prints for us?', 'Yes. Choose "Cut to shape" when you customize a round, heart, square, custom or cookie sheet print, and we cut each sheet for you for a small per-sheet fee.'],
       ]}
     />

@@ -36,7 +36,7 @@ export default function EdibleImagesLondonOntarioPage() {
             'Upload your image and choose "Free Pickup — London, ON" at checkout',
             'We review your image before printing',
             `Your order is ready within ${formatProductionWindow()} — order before 2 PM EST for same-day production`,
-            `Pick up at ${BUSINESS_PUBLIC_ADDRESS}: we confirm your pickup time by email`,
+            `Pick up at ${BUSINESS_PUBLIC_ADDRESS}: we confirm your pickup time by email or text message`,
           ],
         },
         {

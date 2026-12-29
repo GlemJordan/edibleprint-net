@@ -4280,7 +4280,7 @@ export default function EdiblePrintApp() {
                 Local to London? Pick up for free
               </h2>
               <p style={{ margin: 0, fontSize: 14.5, color: C.text, lineHeight: 1.5 }}>
-                Order online and pick up your prints at <strong>{BUSINESS_PUBLIC_ADDRESS}</strong> (East London), with no shipping cost. We confirm your pickup time by email.{' '}
+                Order online and pick up your prints at <strong>{BUSINESS_PUBLIC_ADDRESS}</strong> (East London), with no shipping cost. We confirm your pickup time by email or text message.{' '}
                 <a href={BUSINESS_MAPS_URL} target="_blank" rel="noopener noreferrer" style={{ color: C.brandDark, fontWeight: 600 }}>Get directions</a>
                 {' · '}
                 <a href="/edible-images-london-ontario" style={{ color: C.brandDark, fontWeight: 600 }}>Edible printing in London, ON →</a>
@@ -5881,7 +5881,7 @@ export default function EdiblePrintApp() {
             <div style={{ marginTop: 26 }}>
               <label style={{ fontWeight: 600, fontSize: 14, display: 'block', marginBottom: 10 }}>Shipping Method</label>
               {[
-                { key: 'pickup', label: 'Free Pickup — London, ON', price: 0, note: `${BUSINESS_PUBLIC_STREET}, East London, ON. We'll confirm the pickup time by email.` },
+                { key: 'pickup', label: 'Free Pickup — London, ON', price: 0, note: `${BUSINESS_PUBLIC_STREET}, East London, ON. We'll confirm the pickup time by email or text message.` },
                 { key: 'shipping', label: 'Ship to my address', price: null, note: null },
               ].map((opt) => (
                 <label key={opt.key} style={{

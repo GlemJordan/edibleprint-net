@@ -120,7 +120,7 @@ function SuccessContent() {
         {shippingMethod === 'pickup' ? (
           <>
             3. We print your edible sheet<br />
-            4. We email you when it is ready and confirm your pickup time
+            4. We email or text you when it is ready and confirm your pickup time
           </>
         ) : (
           <>
