@@ -9,9 +9,10 @@
 //   when centered; an older, taller Custom order is scaled/nudged inside it.
 // - Every catalog size (round/heart/square/cookie sheets/B&W) keeps exactly
 //   the position it had before, so stored PDFs and cut files still match.
+// - B&W Sheet: the editor's whole-page raster covers the page, unsquashed.
 //
 // Pure functions — nothing external is touched, no dev server needed.
-import { computeSheetPlacement, designAreaInForShape, fitRasterInPlacement, CUSTOM_MAX_IN } from '../lib/paper-config.js';
+import { computeSheetPlacement, designAreaInForShape, fitRasterInPlacement, CUSTOM_MAX_IN, BWSHEET_DESIGN_IN } from '../lib/paper-config.js';
 import { CATALOG_SIZES } from '../lib/catalog-sizes.js';
 
 const results = [];
@@ -80,6 +81,23 @@ for (const shape of ['circular', 'multicircle', 'bwsheet', 'waferletter']) {
   const sf = fitRasterInPlacement(shape, sp, 1000, 777);
   check(`${shape}: placement unchanged by the raster fit`, sf.designW === sp.designW && sf.designH === sp.designH && sf.offsetX === sp.offsetX && sf.offsetY === sp.offsetY, sf);
 }
+
+// B&W Sheet: the editor exports the whole A4 page (2480x3507 at 300 DPI) with
+// the 6.5" square centered on it, so that raster has to cover the page 1:1.
+// Drawn inside the square's own box it printed shrunk and squashed.
+const bw = computeSheetPlacement('bwsheet', {});
+const bwPxW = Math.floor(bw.sheetW * 300), bwPxH = Math.floor(bw.sheetH * 300);
+const bwFit = fitRasterInPlacement('bwsheet', bw, bwPxW, bwPxH);
+check('B&W sheet: whole-page raster covers the page', bwFit.designW === bw.sheetW && bwFit.designH === bw.sheetH && bwFit.offsetX === 0 && bwFit.offsetY === 0, bwFit);
+check('B&W sheet: same scale both ways (not squashed)', near((bwFit.designW / bwPxW) / (bwFit.designH / bwPxH), 1, 0.001), bwFit);
+const bwSquare = {
+  w: (BWSHEET_DESIGN_IN * 300) * (bwFit.designW / bwPxW),
+  x: bwFit.offsetX + ((bwPxW - BWSHEET_DESIGN_IN * 300) / 2) * (bwFit.designW / bwPxW),
+  y: bwFit.offsetY + ((bwPxH - BWSHEET_DESIGN_IN * 300) / 2) * (bwFit.designH / bwPxH),
+};
+check('B&W sheet: the square prints at 6.5", on the cut guide', near(bwSquare.w, bw.designW) && near(bwSquare.x, bw.offsetX) && near(bwSquare.y, bw.offsetY), { bwSquare, bw });
+const bwSq = fitRasterInPlacement('bwsheet', bw, 1950, 1950);
+check('B&W sheet: a raster of the square alone still fills the square', bwSq.designW === bw.designW && bwSq.offsetX === bw.offsetX && bwSq.offsetY === bw.offsetY, bwSq);
 
 const failures = results.filter((r) => !r.pass);
 console.log(JSON.stringify(failures, null, 2));
