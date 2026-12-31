@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
 import { Resend } from 'resend';
+import Stripe from 'stripe';
 import { pageSizePtForShape, computeSheetPlacement, isWholeSheetShape, sheetFormatLabel, shapeDisplayLabel, customShapeLabel, fitRasterInPlacement } from '../../../lib/paper-config.js';
 import { resolveMaterial, materialDisplayLabel } from '../../../lib/material-config.js';
 import { shapeSupportsCutGuide } from '../../../lib/cut-guide-config.js';
@@ -10,18 +11,64 @@ import { drawCutGuideOnPage } from '../../../lib/generate-pdf.js';
 import { CATALOG_SIZES } from '../../../lib/catalog-sizes.js';
 import { BUSINESS_ADDRESS_ONE_LINE } from '../../../lib/business-info.js';
 import { buildPdfFilename } from '../../../lib/pdf-filename.js';
+import { looksLikeCheckoutSessionId, paidDownloadFromSession } from '../../../lib/pdf-download-session.js';
+
+const isTest = process.env.STRIPE_MODE === 'test';
+const stripeKey = isTest
+  ? (process.env.STRIPE_SECRET_KEY_TEST || process.env.STRIPE_SECRET_KEY)
+  : (process.env.STRIPE_SECRET_KEY_LIVE || process.env.STRIPE_SECRET_KEY);
+
+/**
+ * A customer's PDF: { sessionId } is all the browser gets to say. Whether it
+ * was paid, what design it was for and who to email all come from Stripe.
+ * @returns {Promise<{ design: object, imageBytes: Buffer } | { error: string, status: number }>}
+ */
+async function loadPaidDesign(sessionId) {
+  if (!looksLikeCheckoutSessionId(sessionId)) return { error: 'Unauthorized', status: 403 };
+
+  let session;
+  try {
+    // Built here rather than at import: the admin download doesn't need Stripe.
+    session = await new Stripe(stripeKey).checkout.sessions.retrieve(sessionId);
+  } catch (e) {
+    if (e?.statusCode === 404) return { error: 'Unauthorized', status: 403 };
+    console.error('[GENERATE-PDF] Stripe lookup failed:', e?.message);
+    return { error: 'Could not verify the payment right now', status: 502 };
+  }
+
+  const design = paidDownloadFromSession(session);
+  if (!design) return { error: 'Unauthorized', status: 403 };
+
+  try {
+    if (!design.imageUrl) throw new Error('no design image on the session');
+    const res = await fetch(design.imageUrl);
+    if (!res.ok) throw new Error(`image fetch returned ${res.status}`);
+    return { design, imageBytes: Buffer.from(await res.arrayBuffer()) };
+  } catch (e) {
+    console.error('[GENERATE-PDF] PAID download without a usable image:', sessionId, e.message);
+    return { error: 'Could not load the design image', status: 502 };
+  }
+}
+
+/** The admin's own download from the editor: the design comes in the request. */
+function readAdminDesign(body) {
+  const { imageDataUrl, pdfFilename, shape, material, sizeInches, sizeId, customW, customH, customShapeKind, cutGuide } = body;
+  return {
+    design: {
+      shape, material, sizeInches, sizeId, customW, customH, customShapeKind, cutGuide,
+      customerEmail: null, // never emailed to anyone
+      // The editor names the file via lib/pdf-filename.js. Falls back to a
+      // generic name rather than failing the download outright.
+      filename: pdfFilename || buildPdfFilename({ purchaseDate: Date.now(), fallbackId: shape }),
+    },
+    imageBytes: Buffer.from(imageDataUrl.replace(/^data:image\/(png|jpeg|jpg);base64,/, ''), 'base64'),
+  };
+}
 
 export async function POST(request) {
   const body = await request.json();
-  const { imageDataUrl, shape, material, sizeInches, sizeId, customW, customH, customShapeKind, cutGuide, paymentVerified, customerEmail, pdfFilename } = body;
-  // Caller (app/download-pdf/page.js or app/page.js's admin download button)
-  // computes this via lib/pdf-filename.js, since only it knows the
-  // purchase date / customer name context this route doesn't have. Falls
-  // back to a generic name rather than failing the download outright.
-  const filename = pdfFilename || buildPdfFilename({ purchaseDate: Date.now(), fallbackId: shape });
-  const resolvedMaterial = resolveMaterial({ shape, material });
 
-  // Verify auth: admin cookie OR payment verified flag
+  // Verify auth: admin cookie OR a purchase Stripe confirms as paid
   const cookieStore = await cookies();
   const adminToken = cookieStore.get('ep_admin')?.value;
   let isAdmin = false;
@@ -38,9 +85,17 @@ export async function POST(request) {
     }
   }
 
-  if (!isAdmin && !paymentVerified) {
+  if (!isAdmin && !body.sessionId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
   }
+
+  const source = body.sessionId ? await loadPaidDesign(body.sessionId) : readAdminDesign(body);
+  if (source.error) {
+    return NextResponse.json({ error: source.error }, { status: source.status });
+  }
+  const { imageBytes } = source;
+  const { shape, material, sizeInches, sizeId, customW, customH, customShapeKind, cutGuide, customerEmail, filename } = source.design;
+  const resolvedMaterial = resolveMaterial({ shape, material });
 
   // Page size — A4 for every shape (see lib/paper-config.js), read from
   // the one shared function rather than hardcoded here.
@@ -48,9 +103,8 @@ export async function POST(request) {
   const pdfDoc = await PDFDocument.create();
   const page = pdfDoc.addPage([pageSize.w, pageSize.h]);
 
-  const base64Data = imageDataUrl.replace(/^data:image\/(png|jpeg|jpg);base64,/, '');
-  const imageBytes = Buffer.from(base64Data, 'base64');
-  const isPng = imageDataUrl.startsWith('data:image/png');
+  // PNG files always start with 0x89 'PNG'; everything else here is a JPEG.
+  const isPng = imageBytes.subarray(0, 4).toString('latin1') === '\x89PNG';
   const embeddedImage = isPng
     ? await pdfDoc.embedPng(imageBytes)
     : await pdfDoc.embedJpg(imageBytes);
@@ -147,7 +201,9 @@ export async function POST(request) {
             content: pdfBase64,
           },
         ],
-      });
+      // Reloading /download-pdf downloads the file again but must not email it
+      // again: Resend drops a repeated key for 24 hours.
+      }, { idempotencyKey: `pdf-download/${body.sessionId}` });
       console.log('[GENERATE-PDF] Email sent to customer:', JSON.stringify(emailResult));
     } catch (emailError) {
       // Don't fail the download if email fails — just log it

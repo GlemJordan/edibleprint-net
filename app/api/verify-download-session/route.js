@@ -1,5 +1,6 @@
 import Stripe from 'stripe';
 import { NextResponse } from 'next/server';
+import { paidDownloadFromSession } from '../../../lib/pdf-download-session.js';
 
 const isTest = process.env.STRIPE_MODE === 'test';
 const stripeKey = isTest
@@ -18,24 +19,10 @@ export async function GET(request) {
   try {
     const session = await stripe.checkout.sessions.retrieve(sessionId);
 
-    if (session.payment_status === 'paid' && session.metadata?.type === 'pdf_download') {
-      return NextResponse.json({
-        verified: true,
-        shape: session.metadata.shape,
-        material: session.metadata.material || 'icing',
-        sizeInches: parseFloat(session.metadata.sizeInches) || null,
-        customW: parseFloat(session.metadata.customW) || null,
-        customH: parseFloat(session.metadata.customH) || null,
-        customShapeKind: session.metadata.customShapeKind || '',
-        sizeId: session.metadata.sizeId || '',
-        cutGuide: session.metadata.cutGuide === 'true',
-        cloudinaryUrl: session.metadata.cloudinaryUrl,
-        customerEmail: session.customer_email || session.customer_details?.email || null,
-        // Stripe timestamps are Unix seconds — used for the ddmmyy filename
-        // date (lib/pdf-filename.js), not just display.
-        createdAt: session.created ? session.created * 1000 : Date.now(),
-      });
-    }
+    // Just the answer and the file name: the design and the customer's email
+    // stay on the server, app/api/generate-pdf reads them from Stripe itself.
+    const purchase = paidDownloadFromSession(session);
+    if (purchase) return NextResponse.json({ verified: true, filename: purchase.filename });
 
     return NextResponse.json({ verified: false }, { status: 403 });
   } catch (e) {

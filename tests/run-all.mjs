@@ -25,9 +25,10 @@ const DEFAULT_TESTS = [
   'shipping-copy.mjs',
   'seo.mjs',
   'merchant-feed.mjs',
-  // The two below need no dev server (pure functions / the route handler run
+  // The ones below need no dev server (pure functions / the route handler run
   // in-process with Stripe's transport stubbed).
   'checkout-pricing.mjs',
+  'pdf-download-payment.mjs',
   'order-packages.mjs',
   'dispatch-info.mjs',
   'dispatch-email.mjs',

@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { buildPdfFilename, orderNumberFromSessionId } from '../../lib/pdf-filename.js';
 
 function DownloadPdfContent() {
   const searchParams = useSearchParams();
@@ -27,42 +26,12 @@ function DownloadPdfContent() {
           return;
         }
 
-        // Fetch image from Cloudinary
-        const imgResp = await fetch(verified.cloudinaryUrl);
-        const blob = await imgResp.blob();
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result);
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-
-        // No customer name is collected for this standalone digital-download
-        // purchase (only email) — falls back to an order-style identifier
-        // derived from the Stripe session id, per lib/pdf-filename.js.
-        const pdfFilename = buildPdfFilename({
-          purchaseDate: verified.createdAt,
-          fallbackId: orderNumberFromSessionId(sessionId),
-        });
-
-        // Generate PDF
+        // The server re-checks the payment and reads the design and the email
+        // from Stripe itself, so the session id is all it needs from here.
         const pdfResp = await fetch('/api/generate-pdf', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageDataUrl: dataUrl,
-            shape: verified.shape,
-            material: verified.material,
-            sizeInches: verified.sizeInches,
-            customW: verified.customW,
-            customH: verified.customH,
-            customShapeKind: verified.customShapeKind,
-            sizeId: verified.sizeId,
-            cutGuide: verified.cutGuide,
-            paymentVerified: true,
-            customerEmail: verified.customerEmail,
-            pdfFilename,
-          }),
+          body: JSON.stringify({ sessionId }),
         });
 
         if (!pdfResp.ok) throw new Error('PDF generation failed');
@@ -71,7 +40,7 @@ function DownloadPdfContent() {
         const url = URL.createObjectURL(pdfBlob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = pdfFilename;
+        a.download = verified.filename;
         a.click();
         URL.revokeObjectURL(url);
 

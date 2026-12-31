@@ -3938,7 +3938,7 @@ export default function EdiblePrintApp() {
       const resp = await fetch('/api/generate-pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageDataUrl: hiResDataUrl, shape, material, sizeInches: sizeW, sizeId, customW, customH, customShapeKind, cutGuide: guideOn, paymentVerified: false, pdfFilename }),
+        body: JSON.stringify({ imageDataUrl: hiResDataUrl, shape, material, sizeInches: sizeW, sizeId, customW, customH, customShapeKind, cutGuide: guideOn, pdfFilename }),
       });
       if (!resp.ok) throw new Error('PDF generation failed');
       const blob = await resp.blob();
