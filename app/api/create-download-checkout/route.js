@@ -5,6 +5,7 @@ import { isWholeSheetShape, sheetFormatLabel, shapeDisplayLabel, customShapeLabe
 import { resolveMaterial, materialDisplayLabel } from '../../../lib/material-config.js';
 import { shapeSupportsCutGuide } from '../../../lib/cut-guide-config.js';
 import { getBaseUrl } from '../../../lib/site-config.js';
+import { isStoredDesignUrl } from '../../../lib/pdf-download-session.js';
 
 const isTest = process.env.STRIPE_MODE === 'test';
 const stripeKey = isTest
@@ -30,15 +31,29 @@ export async function POST(request) {
   const baseUrl = getBaseUrl();
 
   // Upload image to Cloudinary so we can store a short URL in Stripe metadata
-  const uploadResp = await fetch(`${baseUrl}/api/upload-image`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      imageData: imageDataUrl,
-      fileName: `download_${Date.now()}.png`,
-    }),
-  });
-  const { url: cloudinaryUrl } = await uploadResp.json();
+  let cloudinaryUrl = '';
+  try {
+    const uploadResp = await fetch(`${baseUrl}/api/upload-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageData: imageDataUrl,
+        fileName: `download_${Date.now()}.png`,
+      }),
+    });
+    if (!uploadResp.ok) throw new Error(`upload-image returned ${uploadResp.status}`);
+    cloudinaryUrl = (await uploadResp.json()).url;
+  } catch (e) {
+    console.error('[create-download-checkout] image upload failed:', e.message);
+  }
+  // No stored image means no PDF to deliver, so stop before Stripe rather than
+  // charge for nothing.
+  if (!isStoredDesignUrl(cloudinaryUrl)) {
+    return NextResponse.json(
+      { error: "We couldn't save your image, so you have not been charged. Please try again." },
+      { status: 502 },
+    );
+  }
 
   // Whole-sheet shapes (fullsheet/bwsheet/multicircle/waferletter) have no
   // per-item size — labeling them with the sheet's own raw width would show
@@ -82,7 +97,7 @@ export async function POST(request) {
       // per-circle size lib/order-pdf-pipeline.js's caller sends).
       sizeId: sizeId || '',
       cutGuide: String(resolvedCutGuide),
-      cloudinaryUrl: cloudinaryUrl || '',
+      cloudinaryUrl,
     },
   });
 

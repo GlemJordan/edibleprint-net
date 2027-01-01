@@ -3968,8 +3968,14 @@ export default function EdiblePrintApp() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageDataUrl: hiResDataUrl, shape, material, sizeInches: sizeW, sizeId, customW, customH, customShapeKind, cutGuide: guideOn, email: customerEmail }),
       });
-      const { url } = await resp.json();
-      window.location.href = url;
+      // Only leave the editor for a real Stripe page: on an error the design
+      // has to still be here for the customer to try again.
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.url) {
+        alert(data.error || 'Error creating checkout. Please try again.');
+        return;
+      }
+      window.location.href = data.url;
     } catch (e) {
       console.error(e);
       alert('Error creating checkout. Please try again.');

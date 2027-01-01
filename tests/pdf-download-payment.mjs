@@ -1,5 +1,6 @@
 // The $3.99 "Download as PDF": nobody gets a PDF, or gets the site to send an
-// email, unless Stripe itself says that purchase was paid.
+// email, unless Stripe itself says that purchase was paid. And nobody is sent to
+// pay for a PDF whose design we failed to store.
 //
 // Runs the REAL route handlers in-process (no dev server, no network): Stripe's
 // HTTPS transport answers from the SESSIONS table below, and fetch() serves the
@@ -33,20 +34,27 @@ const SESSIONS = {
   // A paid order of printed sheets is not a PDF purchase.
   cs_test_order001: paid({ id: 'cs_test_order001' }, { type: undefined }),
   cs_test_noimage1: paid({ id: 'cs_test_noimage1' }, { cloudinaryUrl: '' }),
+  cs_test_created1: { id: 'cs_test_created1', object: 'checkout.session', url: 'https://checkout.stripe.test/cs_test_created1' },
   cs_test_foreign1: paid({ id: 'cs_test_foreign1' }, { cloudinaryUrl: 'http://169.254.169.254/latest' }),
 };
 
 // ── Stripe transport stub ───────────────────────────────────────────────────
 let stripeDown = false;
 const stripeAsked = [];
+const stripeCreated = []; // Checkout Sessions the site tried to open
 https.request = (opts) => {
   const req = new EventEmitter();
   req.setTimeout = () => req;
   req.destroy = () => {};
-  req.write = () => true;
-  req.end = () => {
-    const id = decodeURIComponent(opts.path.split('/').pop());
-    stripeAsked.push(id);
+  const chunks = [];
+  req.write = (c) => { chunks.push(Buffer.from(c)); return true; };
+  req.end = (c) => {
+    if (c) chunks.push(Buffer.from(c));
+    let id = decodeURIComponent(opts.path.split('/').pop());
+    if (opts.method === 'POST') {
+      stripeCreated.push(new URLSearchParams(Buffer.concat(chunks).toString()));
+      id = 'cs_test_created1';
+    } else stripeAsked.push(id);
     const res = new EventEmitter();
     res.headers = { 'request-id': 'req_test', 'stripe-should-retry': 'false' };
     res.setEncoding = () => {};
@@ -63,10 +71,12 @@ https.request = (opts) => {
 // ── fetch stub: the stored design, and Resend ───────────────────────────────
 const fetched = [];
 const emails = [];
+let uploadReply = () => Response.json({ url: IMAGE_URL }); // what /api/upload-image answers
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   fetched.push(u);
   if (u === IMAGE_URL) return new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } });
+  if (u.endsWith('/api/upload-image')) return uploadReply();
   if (u.startsWith('https://api.resend.com/')) {
     emails.push({ ...JSON.parse(init.body), key: new Headers(init.headers).get('idempotency-key') });
     return Response.json({ id: 'email_test' });
@@ -84,6 +94,7 @@ register('data:text/javascript,' + encodeURIComponent(`
 
 const { POST } = await import('../app/api/generate-pdf/route.js');
 const { GET } = await import('../app/api/verify-download-session/route.js');
+const { POST: CHECKOUT } = await import('../app/api/create-download-checkout/route.js');
 
 const results = [];
 const check = (test, pass, detail) => results.push({ test, pass: !!pass, ...(pass ? {} : { detail }) });
@@ -160,6 +171,34 @@ let v = await verify('cs_test_paid0001');
 check('verify: a paid session answers yes and the file name, nothing else', v.status === 200 && JSON.stringify(v.json) === JSON.stringify({ verified: true, filename: '301226-EP-PAID0001.pdf' }), v);
 v = await verify('cs_test_unpaid01');
 check('verify: an unpaid session answers no', v.status === 403 && v.json.verified === false, v);
+
+// ── /api/create-download-checkout: no stored design, no charge ───────────────
+async function checkout(reply) {
+  uploadReply = reply;
+  const before = stripeCreated.length;
+  const res = await CHECKOUT(new Request('http://localhost:3000/api/create-download-checkout', {
+    method: 'POST', body: JSON.stringify({ imageDataUrl: dataUrl, shape: 'circular', material: 'icing', sizeInches: 6, cutGuide: true, email: 'buyer@example.com' }),
+  }));
+  return { status: res.status, json: await res.json(), opened: stripeCreated.slice(before) };
+}
+// A route that throws is a bare 500 to the customer, not a reason to stop here.
+const tryCheckout = (reply) => checkout(reply).catch((e) => ({ status: 500, json: { threw: e.message }, opened: [] }));
+let c = await checkout(() => Response.json({ url: IMAGE_URL }));
+check('checkout: with the design stored, Stripe is asked for $3.99 and gets its address',
+  c.status === 200 && c.json.url === 'https://checkout.stripe.test/cs_test_created1' && c.opened.length === 1
+  && c.opened[0].get('line_items[0][price_data][unit_amount]') === '399' && c.opened[0].get('metadata[cloudinaryUrl]') === IMAGE_URL, { ...c, opened: c.opened.map(String) });
+const uploadFailures = {
+  'the image service refuses it': () => Response.json({ error: 'Upload failed' }, { status: 500 }),
+  'the image is too large for the server': () => new Response('Request Entity Too Large', { status: 413 }),
+  'the answer carries no address': () => Response.json({}),
+  'the answer is not an address of ours': () => Response.json({ url: 'https://example.test/x.png' }),
+  'the connection drops': () => { throw new TypeError('fetch failed'); },
+};
+for (const [why, reply] of Object.entries(uploadFailures)) {
+  c = await tryCheckout(reply);
+  check(`checkout: when ${why}, no payment is opened and the customer is told so`,
+    c.status === 502 && c.opened.length === 0 && !c.json.url && /have not been charged/.test(c.json.error), { status: c.status, json: c.json, opened: c.opened.length });
+}
 
 console.log = log;
 for (const res of results) console.log(`${res.pass ? '✅' : '❌ FAIL'} ${res.test}${res.pass ? '' : ' ' + JSON.stringify(res.detail)}`);
