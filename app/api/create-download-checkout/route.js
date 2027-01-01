@@ -1,7 +1,7 @@
 import Stripe from 'stripe';
 import { NextResponse } from 'next/server';
 import { isValidEmail } from '../../../lib/validate-email.js';
-import { isWholeSheetShape, sheetFormatLabel, shapeDisplayLabel, customShapeLabel } from '../../../lib/paper-config.js';
+import { isWholeSheetShape, wholeSheetLabel, shapeDisplayLabel, customShapeLabel } from '../../../lib/paper-config.js';
 import { resolveMaterial, materialDisplayLabel } from '../../../lib/material-config.js';
 import { shapeSupportsCutGuide } from '../../../lib/cut-guide-config.js';
 import { getBaseUrl } from '../../../lib/site-config.js';
@@ -48,7 +48,7 @@ export async function POST(request) {
     ? customShapeLabel(customShapeKind) + ' ' : '';
   const sizeLabel = shape === 'custom'
     ? `${customPrefix}${customW}" × ${customH}"`
-    : isWholeSheetShape(shape) ? sheetFormatLabel(shape)
+    : isWholeSheetShape(shape) ? wholeSheetLabel(shape, customShapeKind, customW, customH)
     : sizeInches ? `${sizeInches}"` : '';
 
   const session = await stripe.checkout.sessions.create({

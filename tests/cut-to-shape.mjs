@@ -51,11 +51,11 @@ const cents = (d) => Math.round(d * 100);
 
 // ── Which shapes offer it, and at what price ────────────────────────────────
 check('the feature is on', CUTTING_ENABLED === true);
-for (const [shape, sizeId] of [['circular', 'c6'], ['heart', 'h6'], ['square', 's6'], ['custom', 'custom'], ['multicircle', 'mc2'], ['multicircle', 'mc3']]) {
+for (const [shape, sizeId] of [['circular', 'c6'], ['heart', 'h6'], ['square', 's6'], ['custom', 'custom'], ['multicircle', 'mc2'], ['multicircle', 'mc3'], ['bwsheet', 'bw1']]) {
   check(`${shape} ${sizeId}: offered, +$4.99 per sheet`, shapeSupportsCut(shape, sizeId) && cutSurchargeFor(shape, sizeId) === 4.99, { offered: shapeSupportsCut(shape, sizeId), price: cutSurchargeFor(shape, sizeId) });
 }
-for (const shape of ['fullsheet', 'bwsheet', 'waferletter']) {
-  check(`${shape}: not offered`, !shapeSupportsCut(shape, 'a4') && !shapeSupportsCut(shape, 'bw1'));
+for (const shape of ['fullsheet', 'waferletter']) {
+  check(`${shape}: not offered`, !shapeSupportsCut(shape, 'a4'));
 }
 
 // ── The server recomputes the price, whatever the browser sends ─────────────
@@ -81,6 +81,7 @@ const CASES = [
   ['custom', { shape: 'custom', sizeId: 'custom', size: '4"x4"', customW: 4, customH: 4, customShapeKind: 'oval' }, 14.99],
   ['cookie sheet 2"', { shape: 'multicircle', sizeId: 'mc2', size: '2” Circles on A4 Sheet' }, 19.99],
   ['cookie sheet 3"', { shape: 'multicircle', sizeId: 'mc3', size: '3” Circles on A4 Sheet' }, 19.99],
+  ['B&W circle', { shape: 'bwsheet', sizeId: 'bw1', size: '6" B&W Circle' }, 9.99],
 ];
 for (const [name, shapeFields, unit] of CASES) {
   const plain = await checkout(payload([base({ ...shapeFields, quantity: 2, cutGuide: true })]));
@@ -98,7 +99,7 @@ for (const [name, shapeFields, unit] of CASES) {
 // Not offered: a claimed cut is ignored — no surcharge, no flag (and the guide is untouched).
 for (const [name, fields, unit] of [
   ['full sheet', { shape: 'fullsheet', sizeId: 'a4', size: 'A4 Full Sheet' }, 19.99],
-  ['B&W sheet', { shape: 'bwsheet', sizeId: 'bw1', size: 'B&W Sheet' }, 9.99],
+  ['B&W, customer\'s own file', { shape: 'bwsheet', sizeId: 'bw1', size: '6.5"×6.5" B&W Square', sourceType: 'upload' }, 9.99],
 ]) {
   const r = await checkout(payload([base({ ...fields, cutToShape: true })]));
   check(`${name}: a claimed cut is ignored (no surcharge, cutFlags 0)`, r.status === 200 && printCents(r.call)[0] === cents(unit) && meta(r.call, 'cutFlags') === '0', { status: r.status, cents: r.call && printCents(r.call), flag: r.call && meta(r.call, 'cutFlags') });

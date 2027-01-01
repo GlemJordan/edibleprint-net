@@ -4,7 +4,7 @@ import { jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
 import { Resend } from 'resend';
 import Stripe from 'stripe';
-import { pageSizePtForShape, computeSheetPlacement, isWholeSheetShape, sheetFormatLabel, shapeDisplayLabel, customShapeLabel, fitRasterInPlacement } from '../../../lib/paper-config.js';
+import { pageSizePtForShape, computeSheetPlacement, isWholeSheetShape, wholeSheetLabel, shapeDisplayLabel, customShapeLabel, fitRasterInPlacement } from '../../../lib/paper-config.js';
 import { resolveMaterial, materialDisplayLabel } from '../../../lib/material-config.js';
 import { shapeSupportsCutGuide } from '../../../lib/cut-guide-config.js';
 import { drawCutGuideOnPage } from '../../../lib/generate-pdf.js';
@@ -150,7 +150,7 @@ export async function POST(request) {
     ? customShapeLabel(customShapeKind) + ' ' : '';
   const sizeLabel = shape === 'custom'
     ? `${customPrefix}${customW}" × ${customH}"`
-    : isWholeSheet ? sheetFormatLabel(shape)
+    : isWholeSheet ? wholeSheetLabel(shape, customShapeKind, customW, customH)
     : sizeInches ? `${sizeInches}"` : '';
   page.drawText(`EdiblePrint · ${materialDisplayLabel(resolvedMaterial).toUpperCase()} · ${shapeDisplayLabel(shape).toUpperCase()}${isWholeSheet ? ' · ' : ' '}${sizeLabel}`, {
     x: 30,

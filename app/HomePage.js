@@ -16,7 +16,8 @@ import { SIZE_USE, productFor } from '../lib/products.js';
 import Link from 'next/link';
 import { CATALOG_PRICES } from '../lib/catalog-prices.js';
 import {
-  computeSheetPlacement, isWholeSheetShape, hasSheetMargin, BWSHEET_DESIGN_IN,
+  computeSheetPlacement, isWholeSheetShape, hasSheetMargin, BWSHEET_DESIGN_IN, BWSHEET_MIN_IN,
+  BW_SHAPE_KINDS, BW_SQUARE_SHAPE, normalizeBwShape, bwSizeLabel,
   customShapeLabel, sheetFormatLabel, sheetSizeInForShape, designAreaInForShape,
   computeMultiCircleLayout, getCircleGrid, MC_GAP, CUSTOM_MAX_IN,
   UPLOAD_FIT_SHAPES, uploadPlacement,
@@ -52,16 +53,17 @@ const SHAPE_LABEL = {
   fullsheet: 'Full Sheet', bwsheet: 'B&W Sheet', custom: 'Custom',
 };
 
-// "How it looks" photo shown above the pricing cards for each tab: real
+// "How it looks" picture shown above the pricing cards for each tab: real
 // customer prints chosen by the owner (2026-11-26), cropped and edited to
-// show the shape (public/pricing).
+// show the shape (public/pricing), except where noted.
 const PRICING_SAMPLES = {
   circular:    { src: '/pricing/round.webp', alt: 'Round edible cake topper with a cartoon princess design', caption: 'Your photo printed as a round topper that lays right on top of a frosted cake.' },
   heart:       { src: '/hero/ejemplo-2-after.jpg', alt: 'Heart cake decorated with a leopard print edible image', caption: 'A heart cake finished with our edible print: peel it and place it on the frosting.' },
   square:      { src: '/pricing/square.webp', alt: 'Square edible image with a trophy design', caption: 'Square prints for square cakes, sheet cakes and brownies.' },
   multicircle: { src: '/pricing/cookie-circles.webp', alt: 'A4 sheet of round gamer-themed edible cookie toppers', caption: 'A full sheet of matching circles, ready to top cupcakes and cookies.' },
   fullsheet:   { src: '/pricing/full-sheet.webp', alt: 'Full A4 edible sheet printed with a pop idol birthday design', caption: 'The whole A4 sheet is yours: big designs, collages or several small images.' },
-  bwsheet:     { src: '/pricing/bw.webp', alt: 'Black and white round edible print with a calendar design', caption: 'Black and white only, our lowest price: great for text, logos and portraits.' },
+  // Drawn artwork, not a customer's print (source: scripts/product-art/bw-circle.svg).
+  bwsheet:     { src: '/pricing/bw-circle.webp', alt: 'Black and white round edible print with a Happy Birthday design', caption: `Black and white only, our lowest price: a circle or rectangle of any size up to ${BWSHEET_DESIGN_IN}″, great for text, logos and portraits.` },
 };
 
 // Generic outline of a print shape (no customer photo), shown on the upload
@@ -92,7 +94,7 @@ function ShapeOutline({ shape, size = 150 }) {
     )))
   );
   else if (shape === 'fullsheet') body = sheet(<><rect x="38" y="18" width="74" height="114" rx="2" fill={fill} stroke={stroke} strokeWidth="2" strokeDasharray="5 4" />{icon(75, 75, 50)}</>);
-  else if (shape === 'bwsheet') body = sheet(<><rect x="45" y="45" width="60" height="60" fill={fill} stroke={stroke} strokeWidth="2" strokeDasharray="5 4" />{icon(75, 75, 44)}</>);
+  else if (shape === 'bwsheet') body = sheet(<><circle cx="75" cy="75" r="31" fill={fill} stroke={stroke} strokeWidth="2" strokeDasharray="5 4" />{icon(75, 75, 44)}</>);
   else return null;
   return <svg width={size} height={size} viewBox="0 0 150 150" role="img" aria-label={`${SHAPE_LABEL[shape] || shape} print shape`}>{body}</svg>;
 }
@@ -107,7 +109,7 @@ const HERO_SHAPES = [
   { shape: 'square',      label: 'Square',                   img: '/pricing/square.webp' },
   { shape: 'multicircle', label: 'Cupcake & Cookie Circles', img: '/pricing/cookie-circles.webp' },
   { shape: 'fullsheet',   label: 'Full Sheet',               img: '/pricing/full-sheet.webp' },
-  { shape: 'bwsheet',     label: 'Black & White',            img: '/pricing/bw.webp' },
+  { shape: 'bwsheet',     label: 'Black & White',            img: '/pricing/bw-circle.webp' },
 ].map((s) => ({ ...s, from: Math.min(...(SIZES[s.shape] || []).map((z) => z.price)) }));
 
 // Figures selectable within shape === 'custom'. 'rectangle' is the default
@@ -125,6 +127,10 @@ const CUSTOM_SHAPES = [
   { key: 'triangle',  icon: '🔺' },
   { key: 'hexagon',   icon: '⬡' },
 ].map((s) => ({ ...s, label: customShapeLabel(s.key) }));
+
+// Figures selectable for a B&W design — the Custom ones that lib/paper-config.js
+// allows there.
+const BW_SHAPES = BW_SHAPE_KINDS.map((kind) => CUSTOM_SHAPES.find((s) => s.key === kind));
 
 /* ═══ "I ALREADY HAVE MY DESIGN" — customer-supplied print-ready file ═══
    No price of its own: an alternate entry point into the same two flat
@@ -223,6 +229,27 @@ const inputStyle = {
   fontSize: 15, fontFamily: "'Outfit', sans-serif", outline: 'none', boxSizing: 'border-box',
   transition: 'border-color 0.2s', background: C.white,
 };
+/* A size in inches, kept between min and max. What's being typed stays in the
+   box until it's a size we can print ("6." on the way to "6.5", an emptied
+   box), so the design never takes a half-typed or missing size; leaving the
+   box shows the size in use again. */
+function InchField({ id, label, value, min, max, onCommit }) {
+  const [draft, setDraft] = useState(null);
+  return (
+    <div style={{ flex: 1, minWidth: 0 }}>
+      <label htmlFor={id} style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 6 }}>{label}</label>
+      <input id={id} type="number" inputMode="decimal" min={min} max={max} step="0.25" value={draft ?? String(value)}
+        onChange={(e) => {
+          const typed = Math.round(parseFloat(e.target.value) * 100) / 100;
+          if (!(typed >= min)) { setDraft(e.target.value); return; }
+          const size = Math.min(max, typed);
+          setDraft(size === typed ? e.target.value : String(size));
+          if (size !== value) onCommit(size);
+        }}
+        onBlur={() => setDraft(null)} style={inputStyle} />
+    </div>
+  );
+}
 const btnPrimary = {
   background: C.brand, color: '#fff', border: 'none', borderRadius: 12,
   padding: '14px 32px', fontSize: 16, fontWeight: 600, cursor: 'pointer',
@@ -380,6 +407,39 @@ function isCustomShapeClipped(customShapeKind) {
     || customShapeKind === 'triangle' || customShapeKind === 'hexagon';
 }
 
+/* Where a B&W design's circle or rectangle sits on a canvas that shows the
+   whole A4 sheet, `cw` x `ch` big (preview pixels or 300 DPI print pixels).
+   One scale for both axes, so a circle is always round. */
+function bwShapeBox(cw, ch, bwShape) {
+  const pxPerIn = cw / ICING_SHEET_IN.w;
+  const w = bwShape.w * pxPerIn, h = bwShape.h * pxPerIn;
+  return { kind: bwShape.kind, x: (cw - w) / 2, y: (ch - h) / 2, w, h };
+}
+const bwClipPath = (ctx, box, asSubpath) => appendCustomShapeClipPath(ctx, box.kind, box.x, box.y, box.w, box.h, asSubpath);
+
+/* Takes all colour out of what's already drawn in the current clip. The B&W
+   render also draws through ctx.filter = 'grayscale(100%)', but Safari (every
+   iPhone) ignores canvas filters, which let B&W orders through in full colour.
+   This blend works everywhere and leaves an already-grey image as it is. Call
+   it only over opaque pixels: it paints transparent ones black. */
+function removeColour(ctx, w, h) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'saturation';
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+/* A design's { kind, w, h } when it's a B&W print; the catalog size entry with
+   that shape attached is what the editor and the preview work from. */
+const bwShapeOf = (design) => normalizeBwShape(design?.bwShape);
+const withBwShape = (sizeObj, design) => ({ ...sizeObj, bwShape: bwShapeOf(design) });
+/* The size a design is listed and ordered with. The B&W catalog label covers
+   every size, so a B&W design names its own; a customer's own B&W file has no
+   figure to choose and prints in the full 6.5" square. */
+const orderSizeLabel = (design, catalogLabel) => (design.shape === 'bwsheet'
+  ? bwSizeLabel(design.sourceType === 'upload' ? BW_SQUARE_SHAPE : design.bwShape) : catalogLabel);
+
 function drawText(ctx, textOverlay, w, h, sf = 1) {
   if (!textOverlay?.text) return;
   const px   = (Number(textOverlay.fontSize) || 24) * sf;
@@ -491,7 +551,7 @@ function drawWatermark(ctx, canvasW, canvasH) {
   ctx.restore();
 }
 
-function drawShapeShadow(ctx, shape, canvasW, canvasH, isMobile, customShapeKind) {
+function drawShapeShadow(ctx, shape, canvasW, canvasH, isMobile, customShapeKind, bwBox) {
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.12)';
   ctx.shadowBlur = isMobile ? 10 : 16;
@@ -506,8 +566,8 @@ function drawShapeShadow(ctx, shape, canvasW, canvasH, isMobile, customShapeKind
     drawHeartPath(ctx, 0, 0, canvasW, canvasH);
     ctx.fill();
   } else if (shape === 'bwsheet') {
-    const sq = canvasW * (BWSHEET_DESIGN_IN / ICING_SHEET_IN.w);
-    ctx.fillRect((canvasW - sq) / 2, (canvasH - sq) / 2, sq, sq);
+    bwClipPath(ctx, bwBox);
+    ctx.fill();
   } else if (shape === 'custom' && isCustomShapeClipped(customShapeKind)) {
     appendCustomShapeClipPath(ctx, customShapeKind, 0, 0, canvasW, canvasH);
     ctx.fill();
@@ -1005,19 +1065,17 @@ function renderPreviewCore(ctx, cw, ch, {
   shape, isBWSheet, isMultiCircle, layers, getImg, getNativeSize, bgColor, textOverlay,
   circlePx, mcCols, mcRows, mcOffsetX, mcOffsetY, mcStepPx, layerScale = 1,
   downscale, renderScale, isMobile, showSelection, selectedLayer, selectedLayerImg,
-  showWatermark, overlayOpacity = 0, customShapeKind, cutGuide = false,
+  showWatermark, overlayOpacity = 0, customShapeKind, cutGuide = false, bwShape,
 }) {
   ctx.clearRect(0, 0, cw, ch);
   // Drop shadow is inline-editor chrome (a "raised sticker" polish effect)
   // — never printed, so the print-preview modal (showSelection: false, see
   // its two renderPreviewCore call sites below) must not show it either;
   // it would misrepresent what's actually going to come out of the printer.
-  if (showSelection) drawShapeShadow(ctx, shape, cw, ch, isMobile, customShapeKind);
+  const bwBox = isBWSheet ? bwShapeBox(cw, ch, bwShape) : null;
+  if (showSelection) drawShapeShadow(ctx, shape, cw, ch, isMobile, customShapeKind, bwBox);
 
   if (isBWSheet) {
-    const squareSize = cw * (BWSHEET_DESIGN_IN / ICING_SHEET_IN.w);
-    const sqX = (cw - squareSize) / 2;
-    const sqY = (ch - squareSize) / 2;
     const bwInteracting = showSelection && overlayOpacity > 0.002;
 
     /* Unclipped full-bleed pass — only while actively dragging/scaling, so
@@ -1032,8 +1090,7 @@ function renderPreviewCore(ctx, cw, ch, {
     }
 
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(sqX, sqY, squareSize, squareSize);
+    bwClipPath(ctx, bwBox);
     ctx.clip();
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, cw, ch);
@@ -1051,15 +1108,16 @@ function renderPreviewCore(ctx, cw, ch, {
       drawText(ctx, textOverlay, cw, ch, layerScale);
       ctx.filter = 'none';
     }
+    removeColour(ctx, cw, ch);
     ctx.restore();
 
     // Resting-state boundary hint is inline-editor chrome — see the
     // showSelection guard on drawShapeShadow() above for why the modal
     // (showSelection: false) must not draw it either.
     if (showSelection && bwInteracting) {
-      drawCropInteractionOverlay(ctx, cw, ch, (c) => c.rect(sqX, sqY, squareSize, squareSize), overlayOpacity);
+      drawCropInteractionOverlay(ctx, cw, ch, (c) => bwClipPath(c, bwBox, true), overlayOpacity);
     }
-    if (cutGuide) strokeCutGuide(ctx, shapeOutlinePath('rectangle', sqX, sqY, squareSize, squareSize));
+    if (cutGuide) strokeCutGuide(ctx, shapeOutlinePath(bwBox.kind, bwBox.x, bwBox.y, bwBox.w, bwBox.h));
   } else if (isMultiCircle) {
     /* Fill the WHOLE sheet with bgColor first — not just inside each tiled
        circle — so the gaps/margins between circles are colored too, not
@@ -1271,6 +1329,32 @@ function drawCutPiece(ctx, source, x, y, w, h, kind, noShadow) {
   ctx.strokeStyle = CUT_PREVIEW_BORDER;
   ctx.lineWidth = 1;
   ctx.stroke(new Path2D(shapeOutlinePath(kind, x, y, w, h)));
+  ctx.restore();
+}
+
+/* The same for a B&W design, whose render is the whole A4 sheet with the
+   circle or rectangle in the middle: only what's inside `box` is the piece, so
+   the source is clipped to it (the watermark also runs over the empty part of
+   the sheet) and the shadow comes from the shape itself. */
+function drawCutBwPiece(ctx, source, cw, ch, box, noShadow) {
+  const piece = new Path2D(shapeOutlinePath(box.kind, box.x, box.y, box.w, box.h));
+  ctx.save();
+  if (!noShadow) {
+    ctx.shadowColor = CUT_PREVIEW_SHADOW.color;
+    ctx.shadowBlur = CUT_PREVIEW_SHADOW.blur;
+    ctx.shadowOffsetY = CUT_PREVIEW_SHADOW.offsetY;
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill(piece);
+  ctx.restore();
+  ctx.save();
+  ctx.clip(piece);
+  ctx.drawImage(source, 0, 0, cw, ch);
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = CUT_PREVIEW_BORDER;
+  ctx.lineWidth = 1;
+  ctx.stroke(piece);
   ctx.restore();
 }
 
@@ -1520,6 +1604,11 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
   const mcGapInches = isMultiCircle ? (sizeObj.gap ?? MC_GAP) : 0;
   const { circlePx, mcCols, mcRows, mcGapPx, mcStepPx, mcOffsetX, mcOffsetY } =
     computeMultiCircleLayout(canvasW, canvasH, isMultiCircle, sizeObj);
+  /* B&W: the circle or rectangle inside the sheet-sized canvas. bwKey changes
+     whenever the figure or its size does (effect dependency). */
+  const bwShape = isBWSheet ? sizeObj.bwShape : null;
+  const bwBox = bwShape ? bwShapeBox(canvasW, canvasH, bwShape) : null;
+  const bwKey = bwShape ? `${bwShape.kind}|${bwShape.w}|${bwShape.h}` : '';
 
   const [viewportHeight, setViewportHeight] = useState(
     typeof window !== 'undefined' ? window.innerHeight : 800
@@ -1744,7 +1833,24 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
     if (isWholeSheetShape(pShape) && !hasSheetMargin(pShape)) {
       const layout = computeMultiCircleLayout(cw, ch, pIsMultiCircle, pSizeObj);
       const layerScale = computeLayerScale(pIsMultiCircle, cw, layout.circlePx, refW, refCirclePx);
-      if (pIsMultiCircle && pCutActive) {
+      if (pIsBWSheet && pCutActive) {
+        const sub = document.createElement('canvas');
+        sub.width = canvas.width; sub.height = canvas.height;
+        const sctx = sub.getContext('2d');
+        sctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
+        renderPreviewCore(sctx, cw, ch, {
+          shape: pShape, isBWSheet: true, isMultiCircle: false,
+          layers: pLayers, getImg: pGetImg, getNativeSize: pGetNativeSize,
+          bgColor: pBgColor, textOverlay: pTextOverlay,
+          layerScale, downscale, renderScale, isMobile: false,
+          showSelection: false, selectedLayer: null, selectedLayerImg: null,
+          showWatermark: true, cutGuide: false, bwShape: bwShapeOf(previewDesign),
+        });
+        fillCutBacking(ctx, 0, 0, cw, ch);
+        drawCutBwPiece(ctx, sub, cw, ch, bwShapeBox(cw, ch, bwShapeOf(previewDesign)), false);
+      } else if (pIsMultiCircle && pCutActive) {
         // modalCanvasRef is only ever read for display (never toDataURL()'d),
         // so drawing the cut composite straight onto it carries no risk to
         // any real upload or print file (see the "Cut to shape" preview
@@ -1761,7 +1867,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
           mcOffsetX: layout.mcOffsetX, mcOffsetY: layout.mcOffsetY, mcStepPx: layout.mcStepPx,
           layerScale, downscale, renderScale, isMobile: false,
           showSelection: false, selectedLayer: null, selectedLayerImg: null,
-          showWatermark: true, cutGuide: pCutGuide,
+          showWatermark: true, cutGuide: pCutGuide, bwShape: pIsBWSheet ? bwShapeOf(previewDesign) : undefined,
         });
       }
     } else {
@@ -1830,7 +1936,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
     } else if (pShape === 'custom') {
       designLabel = `${pSizeObj.w}"×${pSizeObj.h}"`;
     } else if (pShape === 'bwsheet') {
-      designLabel = `${BWSHEET_DESIGN_IN}" B&W Square`;
+      designLabel = bwSizeLabel(previewDesign.bwShape);
     } else if (pShape === 'multicircle') {
       designLabel = `${pSizeObj.circleSize}" Circles (${(pSizeObj.cols || 0) * (pSizeObj.rows || 0)})`;
     } else {
@@ -1956,8 +2062,22 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
   /* Refs to detect shape/size changes for re-auto-fit */
   const autoFitShapeRef = useRef(shape);
   const autoFitSizeRef  = useRef('');
-  const layoutRef = useRef({ isMultiCircle, circlePx, canvasW, canvasH });
-  layoutRef.current = { isMultiCircle, circlePx, canvasW, canvasH };
+  const layoutRef = useRef({ isMultiCircle, circlePx, canvasW, canvasH, bwBox });
+  layoutRef.current = { isMultiCircle, circlePx, canvasW, canvasH, bwBox };
+
+  /* Where a freshly loaded (or re-fitted) image goes: centered in the effW x
+     effH area its layer coordinates are relative to, scaled to fill it. A B&W
+     design's canvas is the whole sheet but only its circle or rectangle prints,
+     so the image fills that figure instead of the sheet. */
+  const autoFitPosition = (img, effW, effH) => {
+    const { bwBox: box, canvasW: cw, canvasH: ch } = layoutRef.current;
+    if (box) {
+      const sc = Math.max(box.w / img.width, box.h / img.height);
+      return { x: (cw - img.width * sc) / 2, y: (ch - img.height * sc) / 2, scale: sc };
+    }
+    const sc = fitMode(effW / img.width, effH / img.height);
+    return { x: (effW - img.width * sc) / 2, y: (effH - img.height * sc) / 2, scale: sc };
+  };
 
   /* Re-auto-fit all layers when shape or size changes.
      Deliberately NOT gated on layer._autoFit like the resize effect below —
@@ -1967,7 +2087,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
      change, so resetting here is the correct, expected behavior. Don't
      "fix" this to match the resize effect. */
   useEffect(() => {
-    const sizeKey = (sizeObj.id || '') + '|' + sizeObj.w + '|' + sizeObj.h + '|' + (sizeObj.circleSize || '');
+    const sizeKey = (sizeObj.id || '') + '|' + sizeObj.w + '|' + sizeObj.h + '|' + (sizeObj.circleSize || '') + '|' + bwKey;
     if (autoFitShapeRef.current === shape && autoFitSizeRef.current === sizeKey) return;
     autoFitShapeRef.current = shape;
     autoFitSizeRef.current  = sizeKey;
@@ -1977,10 +2097,9 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
     onLayersChangeRef.current(prev => prev.map(l => {
       const img = imgRefs.current[l.id];
       if (!img) return l;
-      const sc = fitMode(effW / img.width, effH / img.height);
-      return { ...l, x: (effW - img.width * sc) / 2, y: (effH - img.height * sc) / 2, scale: sc };
+      return { ...l, ...autoFitPosition(img, effW, effH) };
     }));
-  }, [shape, sizeObj.id, sizeObj.w, sizeObj.h, sizeObj.circleSize]);
+  }, [shape, sizeObj.id, sizeObj.w, sizeObj.h, sizeObj.circleSize, bwKey]);
 
   /* Re-auto-fit when canvas container resizes — but skip any layer the user
      has manually adjusted (_userAdjusted: true). This is deliberately NOT
@@ -2001,8 +2120,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
       if (l._userAdjusted) return l;
       const img = imgRefs.current[l.id];
       if (!img) return l;
-      const sc = fitMode(effW / img.width, effH / img.height);
-      return { ...l, x: (effW - img.width * sc) / 2, y: (effH - img.height * sc) / 2, scale: sc };
+      return { ...l, ...autoFitPosition(img, effW, effH) };
     }));
   }, [canvasW, canvasH]);
 
@@ -2014,9 +2132,8 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
           const img = imgRefs.current[layer.id];
           const effW = isMultiCircle ? circlePx : canvasW;
           const effH = isMultiCircle ? circlePx : canvasH;
-          const coverSc = fitMode(effW / img.width, effH / img.height);
           onLayersChangeRef.current(prev => prev.map(l =>
-            l.id === layer.id ? { ...l, x: (effW - img.width * coverSc) / 2, y: (effH - img.height * coverSc) / 2, scale: coverSc, _autoFit: false } : l
+            l.id === layer.id ? { ...l, ...autoFitPosition(img, effW, effH), _autoFit: false } : l
           ));
         }
         return;
@@ -2047,10 +2164,9 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
         }
         const effW = isMultiCircle ? circlePx : canvasW;
         const effH = isMultiCircle ? circlePx : canvasH;
-        const coverSc = fitMode(effW / img.width, effH / img.height);
         onLayersChangeRef.current(prev => prev.map(l =>
           l.id === layer.id && l._autoFit
-            ? { ...l, x: (effW - img.width * coverSc) / 2, y: (effH - img.height * coverSc) / 2, scale: coverSc, _autoFit: false }
+            ? { ...l, ...autoFitPosition(img, effW, effH), _autoFit: false }
             : l
         ));
         setRedrawTick(t => t + 1);
@@ -2164,7 +2280,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
       downscale: getDownscaledSource, renderScale, isMobile,
       showSelection: true, selectedLayer: sel, selectedLayerImg: selImg,
       showWatermark: true, customShapeKind,
-      cutGuide: shapeSupportsCutGuide(shape, customShapeKind) && cutGuide,
+      cutGuide: shapeSupportsCutGuide(shape, customShapeKind) && cutGuide, bwShape,
     };
     /* Snapshot for the crop-interaction fade loop, which redraws the
        low-res canvas directly (bypassing this effect and the hi-res pass
@@ -2176,7 +2292,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
     if (typeof performance !== 'undefined' && process.env.NODE_ENV !== 'production') {
       console.debug(`[preview] render ${(performance.now() - previewRenderStart).toFixed(1)}ms @ ${canvas.width}x${canvas.height}`);
     }
-  }, [layers, redrawTick, effectiveSelectedId, shape, bgColor, textOverlay, isMultiCircle, isBWSheet, circlePx, mcCols, mcRows, mcOffsetX, mcOffsetY, mcStepPx, circleSize, canvasW, canvasH, customShapeKind, cutGuide]);
+  }, [layers, redrawTick, effectiveSelectedId, shape, bgColor, textOverlay, isMultiCircle, isBWSheet, circlePx, mcCols, mcRows, mcOffsetX, mcOffsetY, mcStepPx, circleSize, canvasW, canvasH, customShapeKind, cutGuide, bwKey]);
 
   /* "Cut to shape" preview overlay — see cutPreviewCanvasRef's own comment
      for why this is a separate canvas, never canvasRef itself. Off (cleared,
@@ -2221,12 +2337,15 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
       const cell = buildCutCircleCell(circlePx, renderScale, layers, getImg, getNativeSize, bgColor, textOverlay,
         computeLayerScale(isMultiCircle, canvasW, circlePx, canvasW, circlePx), getDownscaledSource);
       drawCutMulticircle(ctx, cell, canvasW, canvasH, circlePx, mcCols, mcRows, mcOffsetX, mcOffsetY, mcStepPx, noShadow);
+    } else if (isBWSheet) {
+      fillCutBacking(ctx, 0, 0, canvasW, canvasH);
+      drawCutBwPiece(ctx, canvasRef.current, canvasW, canvasH, bwBox, noShadow);
     } else {
       fillCutBacking(ctx, 0, 0, canvasW, canvasH);
       drawCutPiece(ctx, canvasRef.current, 0, 0, canvasW, canvasH, cutGuideShapeKind(shape, customShapeKind), noShadow);
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [layers, shape, bgColor, textOverlay, isMultiCircle, circlePx, mcCols, mcRows, mcOffsetX, mcOffsetY, mcStepPx, canvasW, canvasH, customShapeKind, cutActive, dragging, pinching]);
+  }, [layers, shape, bgColor, textOverlay, isMultiCircle, circlePx, mcCols, mcRows, mcOffsetX, mcOffsetY, mcStepPx, canvasW, canvasH, customShapeKind, cutActive, dragging, pinching, bwKey]);
 
   /* Hi-res canvas (print output) — this is the ONE the "size" slider bug
      traced back to: full-bleed shapes (Full Sheet's A4 at 300 DPI is the
@@ -2250,12 +2369,8 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
     hctx.fillRect(0, 0, hiResW, hiResH);
 
     if (isBWSheet) {
-      const hrSquarePx = Math.round(BWSHEET_DESIGN_IN * DPI);
-      const hrSqX = (hiResW - hrSquarePx) / 2;
-      const hrSqY = (hiResH - hrSquarePx) / 2;
       hctx.save();
-      hctx.beginPath();
-      hctx.rect(hrSqX, hrSqY, hrSquarePx, hrSquarePx);
+      bwClipPath(hctx, bwShapeBox(hiResW, hiResH, bwShape));
       hctx.clip();
       if (bgColor && bgColor !== 'transparent') {
         hctx.filter = 'grayscale(100%)';
@@ -2287,6 +2402,9 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
         hctx.filter = 'none';
       }
       hctx.restore();
+      // After the clip is gone, so the figure's soft edge is covered too. The
+      // whole page is opaque here (white paper, filled above).
+      removeColour(hctx, hiResW, hiResH);
     } else if (isMultiCircle) {
       /* Fill the WHOLE sheet with bgColor first — not just inside each tiled
          circle — so the gaps/margins between circles are colored too, not
@@ -2389,7 +2507,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
     if (onHiResCrop) onHiResCrop(hiResCanvas.toDataURL('image/jpeg', 0.92));
     }, HIRES_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [layers, redrawTick, shape, hiResW, hiResH, scaleFactor, bgColor, textOverlay, isMultiCircle, isBWSheet, circlePx, mcCols, mcRows, mcOffsetX, mcOffsetY, mcStepPx, circleSize, customShapeKind]);
+  }, [layers, redrawTick, shape, hiResW, hiResH, scaleFactor, bgColor, textOverlay, isMultiCircle, isBWSheet, circlePx, mcCols, mcRows, mcOffsetX, mcOffsetY, mcStepPx, circleSize, customShapeKind, bwKey]);
 
   const handlePointerDown = (e) => {
     const canvas = canvasRef.current;
@@ -2606,7 +2724,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
   const HARD_MAX_SCALE = 3;
   const zoomEffW = isMultiCircle ? circlePx : canvasW;
   const zoomEffH = isMultiCircle ? circlePx : canvasH;
-  const coverScale = selImg ? fitMode(zoomEffW / selImg.width, zoomEffH / selImg.height) : 1;
+  const coverScale = selImg ? autoFitPosition(selImg, zoomEffW, zoomEffH).scale : 1;
   const maxScale = selImg ? Math.max(HARD_MAX_SCALE, coverScale) : HARD_MAX_SCALE;
   const currentScale = selectedLayer?.scale ?? 1;
   const currentRotation = selectedLayer?.rotation ?? 0;
@@ -2645,8 +2763,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
     if (!img) return;
     const effW = isMultiCircle ? circlePx : canvasW;
     const effH = isMultiCircle ? circlePx : canvasH;
-    const sc = fitMode(effW / img.width, effH / img.height);
-    updateSelectedLayer({ x: (effW - img.width * sc) / 2, y: (effH - img.height * sc) / 2, scale: sc, rotation: 0, _userAdjusted: false });
+    updateSelectedLayer({ ...autoFitPosition(img, effW, effH), rotation: 0, _userAdjusted: false });
   };
 
   /* Rotation handle (drag-to-rotate on the crop boundary) + magnetic snap.
@@ -2713,7 +2830,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
   };
   /* Handle position on the crop boundary, in percentage offsets from the
      canvas center so it tracks correctly at any rendered (CSS-scaled) size. */
-  const rotationHandleRadius = Math.min(canvasW, canvasH) / 2;
+  const rotationHandleRadius = (bwBox ? Math.min(bwBox.w, bwBox.h) : Math.min(canvasW, canvasH)) / 2;
   const rotationHandleAngleRad = (currentRotation - 90) * Math.PI / 180;
   const rotationHandleLeftPct = 50 + (Math.cos(rotationHandleAngleRad) * rotationHandleRadius / canvasW) * 100;
   const rotationHandleTopPct = 50 + (Math.sin(rotationHandleAngleRad) * rotationHandleRadius / canvasH) * 100;
@@ -2985,7 +3102,7 @@ function ImageEditor({ layers, onLayersChange, shape, sizeId, sizeObj, onCrop, o
           per sheet, no guide — nothing to trim). Right here, below the image controls
           and before the print preview, so the choice and its effect on the
           preview are seen together. Renders nothing for a shape with no cut
-          option (fullsheet/bwsheet/waferletter) — see shapeSupportsCut(). */}
+          option (fullsheet/waferletter) — see shapeSupportsCut(). */}
       {shapeSupportsCut(shape, sizeId) && (
         <div style={{ width: '100%' }}>
           <div style={{ fontWeight: 600, fontSize: 13, color: C.text, marginBottom: 8 }}>How would you like it?</div>
@@ -3283,6 +3400,8 @@ export default function EdiblePrintApp() {
   const [hoveredCardId, setHoveredCardId] = useState(null);
   const [pendingShape, setPendingShape] = useState(null);
   const [pendingSizeId, setPendingSizeId] = useState(null);
+  // B&W figure to start on when the link that opened the editor names one.
+  const [pendingBwShape, setPendingBwShape] = useState(null);
   // Custom size: { designId, kind, value } — the width (inches) the customer
   // just typed when it was wider than the sheet allows but would fit as the
   // height (it got clamped). Drives the "use it as the height" hint, which
@@ -3309,6 +3428,8 @@ export default function EdiblePrintApp() {
      get 'rectangle' explicitly at creation time instead (see
      handleAddDesign/handlePricingCardClick below). */
   const customShapeKind = activeDesign?.customShapeKind;
+  // B&W only: the circle or rectangle chosen, { kind, w, h } in inches.
+  const bwShape = bwShapeOf(activeDesign);
   // Icing vs wafer, orthogonal to shape — see lib/material-config.js.
   // Defaults to 'icing' for any design created before this field existed
   // too (there's no legacy state to preserve here the way customShapeKind
@@ -3375,6 +3496,7 @@ export default function EdiblePrintApp() {
   const setCustomW     = (v) => updateActive({ customW: v });
   const setCustomH     = (v) => updateActive({ customH: v });
   const setCustomShapeKind = (v) => updateActive({ customShapeKind: v });
+  const setBwShape     = (patch) => updateActive({ bwShape: normalizeBwShape({ ...bwShape, ...patch }) });
   const setQty         = (v) => updateActive({ qty: v });
   const setNotes       = (v) => updateActive({ notes: v });
   const setBgColor     = (v) => updateActive({ bgColor: v });
@@ -3386,6 +3508,7 @@ export default function EdiblePrintApp() {
   const selectedSize = sizes.find((sz) => sz.id === sizeId) || sizes[0];
   const effectiveSize = shape === 'custom'
     ? { id: 'custom', label: 'Custom Size', w: parseFloat(customW) || 2, h: parseFloat(customH) || 2, price: selectedSize?.price || 0 }
+    : shape === 'bwsheet' ? withBwShape(selectedSize, activeDesign)
     : selectedSize;
   const baseUnitPrice = shape === 'custom'
     ? (parseFloat(customW || 0) * parseFloat(customH || 0) <= 36 ? 14.99 : 19.99)
@@ -3408,7 +3531,7 @@ export default function EdiblePrintApp() {
   // preview watermark, not the record of truth.
   const materialPrefix = shapeSupportsMaterial(shape) && material === 'wafer' ? 'WAFER · ' : '';
   const sizeLabel = materialPrefix + (shape === 'fullsheet' ? 'FULL SHEET · A4'
-    : shape === 'bwsheet' ? `B&W ${BWSHEET_DESIGN_IN}" × ${BWSHEET_DESIGN_IN}"`
+    : shape === 'bwsheet' ? bwSizeLabel(bwShape).toUpperCase()
     : shape === 'custom' ? `${customShapeKind && customShapeKind !== 'rectangle' ? customShapeLabel(customShapeKind).toUpperCase() + ' ' : ''}${customW || '?'}" × ${customH || '?'}"`
     : shape === 'multicircle' ? (selectedSize?.sublabel || '').toUpperCase()
     : shape === 'circular' ? `${(selectedSize?.label || '').split(' ')[0]} ROUND`
@@ -3472,6 +3595,19 @@ export default function EdiblePrintApp() {
     if (!shapeSupportsCutGuide(shape, customShapeKind) && cutGuide) { setCutGuide(false); }
   }, [shape, sizeId, customShapeKind, activeDesignId]);
 
+  // The text position is a percentage of the canvas, which for B&W is the whole
+  // sheet: the usual spot near the bottom falls outside the circle or rectangle
+  // and the text wouldn't show or print. Bring it back inside when the figure
+  // or its size changes; the customer can still drag it anywhere.
+  useEffect(() => {
+    if (!activeDesignId || shape !== 'bwsheet' || activeDesign?.sourceType === 'upload' || !textOverlay.position) return;
+    const reachX = 35 * bwShape.w / ICING_SHEET_IN.w, reachY = 35 * bwShape.h / ICING_SHEET_IN.h;
+    const inside = (v, reach) => Math.min(50 + reach, Math.max(50 - reach, v));
+    const { x, y } = textOverlay.position;
+    const position = { x: inside(x, reachX), y: inside(y, reachY) };
+    if (position.x !== x || position.y !== y) setTextOverlay((p) => ({ ...p, position }));
+  }, [shape, bwShape.kind, bwShape.w, bwShape.h, activeDesignId]);
+
   useEffect(() => {
     const prevent = (e) => { e.preventDefault(); e.stopPropagation(); };
     document.addEventListener('dragover', prevent);
@@ -3528,6 +3664,7 @@ export default function EdiblePrintApp() {
       customW: '',
       customH: '',
       customShapeKind: 'rectangle',
+      bwShape: normalizeBwShape(pendingBwShape),
       qty: 1,
       notes: '',
       bgColor: '#FFFFFF',
@@ -3537,6 +3674,7 @@ export default function EdiblePrintApp() {
     }]);
     setPendingShape(null);
     setPendingSizeId(null);
+    setPendingBwShape(null);
     setActiveDesignId(newId);
     setStep(2);
   };
@@ -3558,6 +3696,7 @@ export default function EdiblePrintApp() {
       customW: '',
       customH: '',
       customShapeKind: 'rectangle',
+      bwShape: normalizeBwShape(pendingBwShape),
       qty: 1,
       notes: '',
       bgColor: '#FFFFFF',
@@ -3567,14 +3706,16 @@ export default function EdiblePrintApp() {
     }]);
     setPendingShape(null);
     setPendingSizeId(null);
+    setPendingBwShape(null);
     setActiveDesignId(newId);
     setStep(2);
   };
 
-  const handlePricingCardClick = (shape, sizeId) => {
+  const handlePricingCardClick = (shape, sizeId, bwStart = null) => {
     trackGA('select_size', { shape, size_id: sizeId });
     setPendingShape(shape);
     setPendingSizeId(sizeId);
+    setPendingBwShape(bwStart);
     setOrderMode('editor');
     setStep(1);
   };
@@ -3585,7 +3726,8 @@ export default function EdiblePrintApp() {
   useEffect(() => {
     const start = resolveStartLink(new URLSearchParams(window.location.search).get('start'));
     if (!start) return;
-    handlePricingCardClick(start[0], start[1]);
+    // The only ?start= link to B&W is its product page, which sells the 6.5" square.
+    handlePricingCardClick(start[0], start[1], start[0] === 'bwsheet' ? BW_SQUARE_SHAPE : null);
     window.history.replaceState(null, '', window.location.pathname);
   }, []);
 
@@ -3926,6 +4068,11 @@ export default function EdiblePrintApp() {
     }
   };
 
+  // The figure and size the "Download as PDF" routes place on the page.
+  const pdfShape = shape === 'bwsheet'
+    ? { customW: bwShape.w, customH: bwShape.h, customShapeKind: bwShape.kind }
+    : { customW, customH, customShapeKind };
+
   const handleDownloadPdfAsAdmin = async () => {
     const hiResDataUrl = hiResCrop;
     if (!hiResDataUrl) { alert('No image to download. Please upload and adjust your image first.'); return; }
@@ -3938,7 +4085,7 @@ export default function EdiblePrintApp() {
       const resp = await fetch('/api/generate-pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageDataUrl: hiResDataUrl, shape, material, sizeInches: sizeW, sizeId, customW, customH, customShapeKind, cutGuide: guideOn, pdfFilename }),
+        body: JSON.stringify({ imageDataUrl: hiResDataUrl, shape, material, sizeInches: sizeW, sizeId, ...pdfShape, cutGuide: guideOn, pdfFilename }),
       });
       if (!resp.ok) throw new Error('PDF generation failed');
       const blob = await resp.blob();
@@ -3966,7 +4113,7 @@ export default function EdiblePrintApp() {
       const resp = await fetch('/api/create-download-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageDataUrl: hiResDataUrl, shape, material, sizeInches: sizeW, sizeId, customW, customH, customShapeKind, cutGuide: guideOn, email: customerEmail }),
+        body: JSON.stringify({ imageDataUrl: hiResDataUrl, shape, material, sizeInches: sizeW, sizeId, ...pdfShape, cutGuide: guideOn, email: customerEmail }),
       });
       const { url } = await resp.json();
       window.location.href = url;
@@ -4087,7 +4234,7 @@ export default function EdiblePrintApp() {
               material: d.material || 'icing',
               cutToShape: dCutToShape,
               cutGuide: !!d.cutGuide && !dCutToShape,
-              size: d.shape === 'custom' ? customShapePrefix + d.customW + '"x' + d.customH + '"' : (dSel?.label || ''),
+              size: d.shape === 'custom' ? customShapePrefix + d.customW + '"x' + d.customH + '"' : orderSizeLabel(d, dSel?.label || ''),
               // sizeId/customW/customH/customShapeKind: additive, read by
               // create-checkout to recompute this design's price from the
               // catalog server-side — unitPrice below is a display
@@ -4386,7 +4533,7 @@ export default function EdiblePrintApp() {
             })}
           </div>
           <p style={{ fontSize: 13, color: C.muted, marginTop: 20 }}>Custom sizes available · Free pickup in London, ON · Canada-wide shipping from {'$' + LOWEST_SHIPPING_PRICE.toFixed(2)} · No tax charged</p>
-          <p style={{ fontSize: 13, color: '#bbb', marginTop: 6 }}>Choose &quot;Cut to shape&quot; on Round, Heart, Square, Custom or Cupcake &amp; Cookie Circles: +${cutSurchargeFor('circular').toFixed(2)} per sheet, we cut it for you</p>
+          <p style={{ fontSize: 13, color: '#bbb', marginTop: 6 }}>Choose &quot;Cut to shape&quot; on Round, Heart, Square, Custom, B&amp;W or Cupcake &amp; Cookie Circles: +${cutSurchargeFor('circular').toFixed(2)} per sheet, we cut it for you</p>
         </section>
 
         {/* ── PDF DOWNLOAD SECTION ── */}
@@ -4680,7 +4827,7 @@ export default function EdiblePrintApp() {
             ['How long do edible prints last?', 'Stored in the original sealed packaging in a cool, dry place, edible prints last up to 12 months. Once applied to a frosted cake, they are best consumed within 3–5 days.'],
             ['Are your products allergen-free?', 'Our edible inks and sheets are free from the most common allergens. However, they are produced in a facility that may handle nuts and dairy. Please review our full allergen statement for details.'],
             ['What if my order arrives damaged or the print quality is poor?', 'We stand behind every order. If your print arrives damaged or doesn\'t meet the quality you expected, contact us within 48 hours and we\'ll reprint it or issue a full refund — no questions asked.'],
-            ['Can you cut my print to shape?', `Yes. When you customize a Round, Heart, Square, Custom or Cupcake & Cookie Circles print, choose "Cut to shape" under "How would you like it?" — we cut every sheet on our plotter for $${cutSurchargeFor('circular').toFixed(2)} per sheet, and no cut guide is printed. Choose "Printed sheet" instead and your print comes on the full A4 sheet, with an optional printed guide for trimming yourself.`],
+            ['Can you cut my print to shape?', `Yes. When you customize a Round, Heart, Square, Custom, B&W or Cupcake & Cookie Circles print, choose "Cut to shape" under "How would you like it?" — we cut every sheet on our plotter for $${cutSurchargeFor('circular').toFixed(2)} per sheet, and no cut guide is printed. Choose "Printed sheet" instead and your print comes on the full A4 sheet, with an optional printed guide for trimming yourself.`],
           ].map(([q, a], i) => (
             <details key={i} style={{ borderBottom: '1px solid ' + C.border, paddingBottom: 16, marginBottom: 16 }}>
               <summary style={{ fontWeight: 600, fontSize: 15, cursor: 'pointer', listStyle: 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
@@ -5360,7 +5507,7 @@ export default function EdiblePrintApp() {
                   padding: '10px 14px', borderRadius: 6, fontSize: 13,
                   marginBottom: 16, color: C.text,
                 }}>
-                  ℹ️ B&W Sheet prints in grayscale for ${(SIZES.bwsheet?.[0]?.price ?? 0).toFixed(2)} — perfect for text, logos, and portraits.
+                  ℹ️ B&W Sheet prints in grayscale for ${(SIZES.bwsheet?.[0]?.price ?? 0).toFixed(2)}: a circle or rectangle, any size up to {BWSHEET_DESIGN_IN}″. Perfect for text, logos, and portraits.
                 </div>
               )}
               <ImageEditor
@@ -5441,6 +5588,7 @@ export default function EdiblePrintApp() {
                 <div style={{ fontSize: 10.5, color: C.muted, textAlign: 'center', marginTop: 6 }}>
                   A4 sheet{shapeSupportsMaterial(shape) ? ' · ' + materialDisplayLabel(material) : ''} · {shape === 'custom'
                     ? (customW && customH ? `${customW}" × ${customH}"` : selectedSize?.label || 'Custom Size')
+                    : shape === 'bwsheet' ? bwSizeLabel(bwShape)
                     : `${SHAPE_LABEL[shape] || shape} ${selectedSize?.label || ''}`}
                 </div>
               </div>
@@ -5483,7 +5631,34 @@ export default function EdiblePrintApp() {
             <MaterialPicker shape={shape} material={material} onChange={setMaterial} colors={C} />
 
             {/* 3. Size */}
-            {shape !== 'custom' ? (
+            {shape === 'bwsheet' ? (
+              <div style={{ marginBottom: 22 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, display: 'block' }}>Figure</label>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+                  {BW_SHAPES.map((s) => (
+                    <button key={s.key} aria-pressed={bwShape.kind === s.key} onClick={() => setBwShape({ kind: s.key })} style={{
+                      flex: 1, minWidth: 64, padding: '10px 6px', borderRadius: 10,
+                      border: bwShape.kind === s.key ? '2.5px solid ' + C.brand : '2px solid ' + C.border,
+                      background: bwShape.kind === s.key ? C.brandLight : C.white,
+                      cursor: 'pointer', fontSize: 12, fontWeight: 600, fontFamily: "'Outfit', sans-serif", transition: 'all 0.2s' }}>
+                      <div style={{ fontSize: 18, marginBottom: 2 }}>{s.icon}</div>
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <InchField key={activeDesignId + 'w'} id="bw-width-in" label={bwShape.kind === 'circle' ? 'Diameter (inches)' : 'Width (inches)'}
+                    value={bwShape.w} min={BWSHEET_MIN_IN} max={BWSHEET_DESIGN_IN} onCommit={(w) => setBwShape({ w })} />
+                  {bwShape.kind !== 'circle' && (
+                    <InchField key={activeDesignId + 'h'} id="bw-height-in" label="Height (inches)"
+                      value={bwShape.h} min={BWSHEET_MIN_IN} max={BWSHEET_DESIGN_IN} onCommit={(h) => setBwShape({ h })} />
+                  )}
+                </div>
+                <p style={{ fontSize: 12, color: C.muted, margin: 0, textAlign: 'center' }}>
+                  {bwShape.kind === 'circle' ? `Any size up to ${BWSHEET_DESIGN_IN}″ across` : `Any size up to ${BWSHEET_DESIGN_IN}″ × ${BWSHEET_DESIGN_IN}″`} · {'$' + (selectedSize?.price ?? 0).toFixed(2)} · one {bwShape.kind} per sheet
+                </p>
+              </div>
+            ) : shape !== 'custom' ? (
               <div style={{ marginBottom: 22 }}>
                 <label style={{ fontWeight: 600, fontSize: 14, display: 'block', marginBottom: 8 }}>Size</label>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -5811,7 +5986,7 @@ export default function EdiblePrintApp() {
                     borderBottom: i < designs.length - 1 ? '1px solid ' + C.border : 'none' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, fontWeight: d.id === activeDesignId ? 700 : 500,
                       color: d.id === activeDesignId ? C.text : C.muted }}>
-                      <span>Design {i + 1}: {d.qty}x {d.shape === 'custom' ? (d.customW + '"x' + d.customH + '"') : (dSel?.label || d.shape)}{shapeSupportsMaterial(d.shape) && d.material === 'wafer' ? ' · Wafer Paper' : ''}</span>
+                      <span>Design {i + 1}: {d.qty}x {d.shape === 'custom' ? (d.customW + '"x' + d.customH + '"') : orderSizeLabel(d, dSel?.label || d.shape)}{shapeSupportsMaterial(d.shape) && d.material === 'wafer' ? ' · Wafer Paper' : ''}</span>
                       <span style={{ color: C.brand }}>{'$' + (dPrice * d.qty).toFixed(2)}</span>
                     </div>
                     {dCutActive && (
@@ -5954,7 +6129,7 @@ export default function EdiblePrintApp() {
                     <div key={d.id}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                         <div style={{ minWidth: 0 }}>
-                          <div>Design {i + 1}: {d.qty}x {d.shape === 'custom' ? (d.customW + '"x' + d.customH + '"') : (dSel?.label || d.shape)}{shapeSupportsMaterial(d.shape) && d.material === 'wafer' ? ' · Wafer Paper' : ''}</div>
+                          <div>Design {i + 1}: {d.qty}x {d.shape === 'custom' ? (d.customW + '"x' + d.customH + '"') : orderSizeLabel(d, dSel?.label || d.shape)}{shapeSupportsMaterial(d.shape) && d.material === 'wafer' ? ' · Wafer Paper' : ''}</div>
                           <div style={{ display: 'flex', gap: 12, marginTop: 3 }}>
                             <button onClick={() => { setActiveDesignId(d.id); setStep(2); }} className="ep-summary-link">Edit</button>
                             <button onClick={() => handleDeleteDesign(d.id)} className="ep-summary-link">Remove</button>

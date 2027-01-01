@@ -90,7 +90,7 @@ const SHAPES = [
   // shapes (MaterialPicker), which doesn't affect centering, so there's no
   // equivalent case to test here. Same treatment tests/print-preview-mobile.mjs
   // got when the same refactor landed (commit 4753c99).
-  { label: 'B&W Sheet', via: 'pricing-tab', tabText: 'B&W Sheet', cardText: '6.5"×6.5" B&W Square' },
+  { label: 'B&W Sheet', via: 'pricing-tab', tabText: 'B&W Sheet', cardText: 'B&W circle or rectangle, up to 6.5"' },
 ];
 
 const CASES = [

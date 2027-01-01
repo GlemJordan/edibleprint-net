@@ -6,7 +6,7 @@ import {
 } from '../../../lib/shipping-config.js';
 import { CATALOG_PRICES, customShapePrice } from '../../../lib/catalog-prices.js';
 import { isValidEmail } from '../../../lib/validate-email.js';
-import { UPLOAD_FIT_SHAPES } from '../../../lib/paper-config.js';
+import { UPLOAD_FIT_SHAPES, parseBwSizeLabel, BWSHEET_DESIGN_IN } from '../../../lib/paper-config.js';
 import { shapeSupportsMaterial, resolveMaterial } from '../../../lib/material-config.js';
 import { shapeSupportsCut, cutSurchargeFor } from '../../../lib/cutting-config.js';
 import { shapeSupportsCutGuide, encodeCustomShapeKind } from '../../../lib/cut-guide-config.js';
@@ -116,7 +116,22 @@ export async function POST(request) {
     // forced to icing regardless of what the client sent — there's no UI
     // for it there, so nothing legitimate would ever send anything else.
     let priceError = null;
-    const designsSafe = designs.map((d) => {
+    const designsSafe = designs.map((input) => {
+      let d = input;
+      // A B&W design is one circle or rectangle of up to 6.5" for a flat price.
+      // Its size label is all the order keeps, and the print file, the cut
+      // guide and the plotter outline are all rebuilt from it, so a label that
+      // doesn't describe a shape we print is refused here. Which figure it is
+      // comes from that same label, never from a separate field that could
+      // contradict it. (A customer's own file is printed as supplied.)
+      if (d.shape === 'bwsheet' && d.sourceType !== 'upload') {
+        const bw = parseBwSizeLabel(d.size);
+        if (!bw) {
+          priceError = `Black & White prints must be a circle or rectangle of up to ${BWSHEET_DESIGN_IN}"`;
+          return d;
+        }
+        d = { ...d, customShapeKind: bw.kind };
+      }
       const price = d.shape === 'custom'
         ? customShapePrice(d.customW, d.customH)
         : CATALOG_PRICES[d.shape]?.[d.sizeId];
@@ -132,7 +147,8 @@ export async function POST(request) {
       // what the client sent. The surcharge is per sheet: it is part of the
       // unit price that quantity multiplies below. There's no UI to send anything
       // else from legitimately.
-      const cutToShape = shapeSupportsCut(d.shape, d.sizeId) && d.cutToShape === true;
+      // A customer's own file has no outline of ours to cut around.
+      const cutToShape = shapeSupportsCut(d.shape, d.sizeId) && d.cutToShape === true && d.sourceType !== 'upload';
       const cutSurcharge = cutToShape ? cutSurchargeFor(d.shape, d.sizeId) : 0;
       // Cut guide (lib/cut-guide-config.js): free, so no price to enforce —
       // still forced to false the same fail-closed way as material/cutToShape

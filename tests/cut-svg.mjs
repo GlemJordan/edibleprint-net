@@ -25,6 +25,8 @@ const designs = {
   cookies2:    { shape: 'multicircle', size: '2” Circles on A4 Sheet' },
   cookies3:    { shape: 'multicircle', size: '3” Circles on A4 Sheet' },
   bw:          { shape: 'bwsheet', size: 'B&W Sheet' },
+  bwCircle:    { shape: 'bwsheet', size: '6" B&W Circle', customShapeKind: 'circle' },
+  bwRect:      { shape: 'bwsheet', size: '6.5"×3" B&W Rectangle', customShapeKind: 'rectangle' },
 };
 
 for (const [name, d] of Object.entries(designs)) {

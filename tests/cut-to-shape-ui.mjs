@@ -93,15 +93,16 @@ const guideBox = (page) => page.getByLabel(/Print a cut guide/);
         await appears(heading(page)) && await printedRadio(page).isChecked() && !(await cutRadio(page).isChecked()));
     }
     check('Cookie Sheet: both sizes were checked (2 of them)', await mcSizes.count() === 2, await mcSizes.count());
-    for (const [name, re] of [['Full Sheet', /Full Sheet/], ['B&W Sheet', /B&W Sheet/]]) {
+    for (const [name, re] of [['Full Sheet', /Full Sheet/]]) {
       await shapeBtn(page, re).click();
       // The size chips re-render; give the page a real signal that the shape switched.
       await page.getByRole('button', { name: /Continue →/ }).waitFor();
       const gone = await heading(page).count() === 0;
       check(`${name}: the "How would you like it?" choice is NOT offered`, gone, await heading(page).count());
     }
-    // B&W Sheet keeps only the discreet guide checkbox (no cutting on this shape).
-    check('B&W Sheet: the guide checkbox is still offered on its own', await guideBox(page).count() === 1);
+    await shapeBtn(page, /B&W Sheet/).click();
+    check('B&W Sheet: the choice is offered, defaults to "Printed sheet" with the guide checkbox',
+      await appears(heading(page)) && await printedRadio(page).isChecked() && await guideBox(page).count() === 1);
     await ctx.close();
   }
 

@@ -54,7 +54,7 @@ function parseDesigns(meta) {
   // Cut guide (lib/cut-guide-config.js): decoded the same packed way as
   // cutFlags above — see app/api/create-checkout/route.js for why these
   // aren't per-design d{i}_ keys. customShapeKinds only matters (and only
-  // gets applied below) for a design whose shape is 'custom'.
+  // gets applied below) for a design whose shape is 'custom' or 'bwsheet'.
   const cutGuideFlags = meta.cutGuideFlags || '';
   const shapeKindCodes = meta.customShapeKinds || '';
   const designs = [];
@@ -71,7 +71,7 @@ function parseDesigns(meta) {
         notes:      meta['d' + i + '_notes']    || 'None',
         imageUrl:   meta['d' + i + '_imageUrl'] || 'No image',
       };
-      if (design.shape === 'custom') {
+      if (design.shape === 'custom' || design.shape === 'bwsheet') {
         const decodedKind = decodeCustomShapeKind(shapeKindCodes[i]);
         if (decodedKind) design.customShapeKind = decodedKind;
       }
